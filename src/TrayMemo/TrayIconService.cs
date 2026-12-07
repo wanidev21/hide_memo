@@ -12,7 +12,11 @@ internal sealed class TrayIconService : IDisposable
     private readonly WinForms.ContextMenuStrip _menu;
     private readonly System.Drawing.Icon _iconImage;
 
-    public TrayIconService(WindowController controller, Action requestExit)
+    private readonly WinForms.ToolStripMenuItem _startupItem;
+
+    /// <param name="startup">Windows 시작 시 실행 등록기</param>
+    /// <param name="exePath">등록할 exe 경로. null이면 메뉴 항목을 비활성화(예: dotnet.exe로 실행된 경우)</param>
+    public TrayIconService(WindowController controller, Action requestExit, StartupRegistration startup, string? exePath)
     {
         var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/tray.ico"))
                   ?? throw new InvalidOperationException("tray.ico 리소스가 없습니다.");
@@ -23,6 +27,21 @@ internal sealed class TrayIconService : IDisposable
 
         _menu = new WinForms.ContextMenuStrip();
         _menu.Items.Add("메모 열기", null, (_, _) => controller.ShowFromMenu());
+        _menu.Items.Add(new WinForms.ToolStripSeparator());
+
+        _startupItem = new WinForms.ToolStripMenuItem("Windows 시작 시 실행") { Enabled = exePath is not null };
+        if (exePath is null) _startupItem.ToolTipText = "TrayMemo.exe로 실행했을 때만 설정할 수 있습니다.";
+        _startupItem.Click += (_, _) =>
+        {
+            if (exePath is null) return;
+            bool target = !startup.IsEnabled();
+            if (!startup.TrySetEnabled(target, exePath, out string? error))
+                ShowNotice("시작 시 실행 설정 실패", error ?? "레지스트리에 쓸 수 없습니다.", isError: true);
+        };
+        _menu.Items.Add(_startupItem);
+        // 사용자가 Windows 설정에서 바꿨을 수 있으므로 메뉴를 열 때마다 실제 상태를 읽는다
+        _menu.Opening += (_, _) => _startupItem.Checked = startup.IsEnabled();
+
         _menu.Items.Add(new WinForms.ToolStripSeparator());
         _menu.Items.Add("종료", null, (_, _) => requestExit());
 

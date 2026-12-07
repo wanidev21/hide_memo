@@ -55,7 +55,10 @@ public partial class App : Application
         IntPtr hwnd = new WindowInteropHelper(_window).EnsureHandle();
 
         _controller = new WindowController(_window, _store, hwnd);
-        _tray = new TrayIconService(_controller, RequestExit);
+        var startup = new StartupRegistration();
+        string? exePath = GetLaunchableExePath();
+        if (exePath is not null) startup.RepairIfMoved(exePath);
+        _tray = new TrayIconService(_controller, RequestExit, startup, exePath);
         _hotkey = new HotkeyService(hwnd, _controller.ToggleFromHotkey);
 
         var notices = new List<string>();
@@ -172,6 +175,17 @@ public partial class App : Application
             }
         }
         Log.Write("existing instance did not respond");
+    }
+
+    /// <summary>
+    /// 시작 프로그램에 등록할 수 있는 exe 경로. `dotnet TrayMemo.dll`로 실행되면
+    /// ProcessPath가 dotnet.exe이므로 등록하면 안 된다 → null.
+    /// </summary>
+    private static string? GetLaunchableExePath()
+    {
+        string? path = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(path)) return null;
+        return Path.GetFileName(path).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase) ? null : path;
     }
 
     private static void ConfigureTrace(string[] args)

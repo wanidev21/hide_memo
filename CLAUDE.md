@@ -38,6 +38,7 @@ dotnet publish src/TrayMemo -c Release -r win-x64 --self-contained false -p:Publ
 
 - 게시물은 **프레임워크 종속 x64 단일 exe**다. 실행 PC에 x64 **.NET 10 Desktop Runtime**이 필요하다.
 - 실행 중인 인스턴스가 exe를 잠가 빌드가 실패하면 **트레이 메뉴 → 종료**로 끈다. `Stop-Process`는 마지막 저장을 건너뛰므로 최후 수단으로만.
+  - 사용자가 테스트 중일 수 있으므로 Claude/Codex는 실행 중인 TrayMemo를 임의로 끄지 않는다. 대신 `-c Release`로 빌드·테스트해 검증한다.
 
 ## 프로젝트 구조 (목표)
 
@@ -137,6 +138,17 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement 단위 테스트
 - **쓰기 차단 모드:** 잠금 획득 실패, 읽기 오류, 미지원 `version`, 손상 원본 보관 실패 중 하나면 진입한다. 이 모드에서는 디바운스·숨김·종료·세션 종료 저장과 손상 파일 이동까지 **모든 쓰기를 막는다.** 창에 “저장되지 않음” 상태를 표시한다.
 - 원칙: **어떤 경우에도 사용자 메모를 조용히 덮어쓰지 않는다.**
 
+### 시작 시 실행 (`StartupRegistration`)
+- 트레이 우클릭 메뉴 “Windows 시작 시 실행” 체크 항목. 기본값은 꺼짐(사용자가 켠다).
+- 등록: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`의 `TrayMemo` = `"<exe 경로>"`(따옴표 필수). 관리자 권한 불필요.
+- 명령줄(따옴표 포함)이 260자를 넘으면 등록을 거부하고 이유를 알린다(Run 키 제한).
+- 켜짐 판정 = Run 값에서 exe 경로를 꺼낼 수 있음(빈 값은 미등록) **그리고** `...\Explorer\StartupApproved\Run`의 `TrayMemo` 첫 바이트가 홀수(비활성)가 아님. Windows 설정 → 시작 앱에서 끈 상태를 반영하기 위함. 메뉴를 열 때마다 다시 읽는다.
+- 앱 메뉴에서 켜면 StartupApproved의 비활성 표시를 지운다(사용자의 최신 명시적 선택). 끌 때는 Run 값만 지운다.
+- `RepairIfMoved`: 등록된 exe가 **존재하지 않을 때만** 현재 경로로 갱신. 등록된 exe가 있으면 절대 덮어쓰지 않는다(개발 빌드 실행이 배포본 등록을 빼앗지 않게).
+- `dotnet TrayMemo.dll`로 실행되면 `ProcessPath`가 dotnet.exe이므로 메뉴를 비활성화한다.
+- 테스트는 실제 Run 키를 절대 건드리지 않고 `HKCU\Software\TrayMemoTests\<Guid>` 임시 키를 쓴다.
+- 개발 빌드(`bin\Debug`)로 켜두면 빌드 폴더를 지우거나 옮길 때 등록이 깨진다 → 실사용은 `publish`한 exe를 고정 위치에 두고 그 exe에서 켠다.
+
 ### 코드 스타일
 - `<Nullable>enable</Nullable>`, `<ImplicitUsings>enable</ImplicitUsings>`(위 Using Remove 포함), 경고를 무시하지 않는다.
 - MVVM 프레임워크 없이 code-behind + 서비스 클래스. 규모가 커지면 그때 분리.
@@ -152,7 +164,7 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement 단위 테스트
 - 단일 인스턴스
 
 ### 2단계 (MVP 완료 후, 요청 시)
-- Windows 시작 시 자동 실행 토글 (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
+- ✅ Windows 시작 시 자동 실행 토글 — 아래 “시작 시 실행” 참고
 - 창 크기 기억, 글꼴 크기 조절(`Ctrl+휠`)
 - 고정(핀) 모드: 켜면 포커스를 잃어도 숨기지 않음
 - 다크/라이트 테마(시스템 설정 따름)
@@ -168,6 +180,8 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement 단위 테스트
 - 원격: https://github.com/wanidev21/hide_memo (기본 브랜치 `main`)
 - `main`에 직접 커밋하지 않는다(최초 커밋 제외). 작업 단위로 브랜치를 만든다: `feat/…`, `fix/…`, `docs/…`, `test/…`
 - 커밋/푸시/PR은 사용자가 요청할 때만. `gh` CLI는 설치되어 있지 않다 — PR이 필요하면 설치 여부를 먼저 묻는다.
+- 병합: 1인 프로젝트이므로 PR 없이 기능 브랜치를 `main`에 **fast-forward 병합**(`git merge --ff-only`) 후 둘 다 푸시한다. ff가 안 되면 rebase 후 다시 시도하고, 충돌은 사용자에게 알린다.
+- 실사용 배포본: `C:\Tools\TrayMemo\TrayMemo.exe` (시작 프로그램에 등록됨). 갱신하려면 트레이에서 종료 → 같은 경로로 `dotnet publish` → 재실행.
 - 커밋 전: `dotnet build`(경고 0) + `dotnet test` 통과. 커밋 메시지는 한국어 한 줄 요약 + 필요 시 본문.
 - 커밋 금지: `bin/`, `obj/`, `publish/`, `trace.log`, 사용자 메모 데이터(`%APPDATA%\TrayMemo\*`), `.claude/settings.local.json`.
 
@@ -184,6 +198,7 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement 단위 테스트
 - **Codex 결과는 그대로 믿지 않는다.** 지적마다 Claude가 타당성을 검증하고 채택/기각을 사용자에게 이유와 함께 보고한다. Codex가 수정한 코드도 Claude가 읽고 `dotnet build`/`dotnet test`로 확인한다.
 - 의견이 충돌하고 근거로 결론이 안 나면 사용자에게 선택지로 묻는다.
 - Codex 프롬프트에는 항상 “`CLAUDE.md`를 먼저 읽을 것”, 작업 범위, 답변 형식(한국어, 중요도 순)을 포함한다.
+- Codex `workspace-write` 샌드박스는 **레지스트리 쓰기가 막혀 있다**(HKCU 키 생성 시 UnauthorizedAccessException). 레지스트리 테스트는 Codex가 작성만 하고 실행·검증은 Claude가 한다.
 - Codex 작업이 2분을 넘으면 백그라운드로 넘어간다. 기다리는 동안 겹치지 않는 작업(다른 파일, 사본 폴더에서 실행 테스트)을 진행한다. 앱 실행 중에는 `bin/` exe가 잠기므로 스모크 테스트는 scratchpad 사본에서 한다.
 - **Codex는 호출 간 기억이 없다.** 재리뷰를 맡길 때는 이전 지적 요약과 변경 내용(diff 또는 바뀐 섹션)을 프롬프트에 함께 넣는다.
 
