@@ -52,12 +52,13 @@ src/TrayMemo/
   MemoWindow.xaml(.cs)     # 메모 창 UI
   WindowPlacement.cs       # 위치 계산 순수 함수 (테스트 대상)
   MemoStore.cs             # 로드/저장 직렬화, 원자적 쓰기, 손상 복구 + Log(추적 로그)
+  StartupRegistration.cs   # Windows 시작 시 실행(HKCU Run + StartupApproved). 아래 "시작 시 실행" 참고
   Native/NativeMethods.cs  # 모든 P/Invoke 선언은 여기에만
   Assets/tray.ico          # 16~256px PNG 묶음
   app.manifest             # PerMonitorV2 DPI 인식
-tests/TrayMemo.Tests/      # MemoStore, WindowPlacement 단위 테스트
+tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단위 테스트
 ```
-2단계에서 `Settings.cs`(단축키·창 크기), `StartupRegistration.cs`(시작 시 실행)를 추가한다.
+`StartupRegistration.cs`(시작 시 실행)는 2단계에서 구현 완료됨. 남은 2단계 항목인 `Settings.cs`(단축키·창 크기)는 아직 추가하지 않았다.
 
 - csproj의 `NoWarn WFO0003`: WinForms 진입점용 분석기 규칙이다. 이 앱은 WPF 진입점이므로 DPI는 매니페스트로 설정하는 것이 맞다. 제거하지 말 것.
 
