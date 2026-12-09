@@ -8,7 +8,7 @@ Windows 스티커 메모와 비슷하지만, 바탕화면에 붙어 있지 않�
 2. 트레이 아이콘 **좌클릭** 또는 **전역 단축키(기본 `Ctrl+Alt+M`)** → 메모 창이 작업표시줄 근처에 나타나고 입력란에 바로 포커스(Windows가 활성화를 거부하는 드문 경우는 클릭 후 입력 — 아래 “포커스와 입력” 참고).
 3. 다음 중 하나로 다시 숨김: 창 밖 클릭(포커스 잃음), `Esc`, 트레이 아이콘 다시 클릭, 단축키 다시 누름, 창의 `X` 버튼.
 4. **`X` 버튼은 종료가 아니라 숨김**이다. 실제 종료는 트레이 아이콘 **우클릭 메뉴 → 종료**로만.
-5. 내용은 입력 즉시 자동 저장. 저장 버튼은 없다. 다시 열면 마지막 상태 그대로.
+5. 내용은 자동 저장(입력 시 메모리에 반영 → 500ms 디바운스로 디스크 기록, 숨김·종료 시 즉시 flush). 저장 버튼은 없다. 다시 열면 마지막 상태 그대로.
 
 ## 기술 스택
 
@@ -75,8 +75,10 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단
     - MouseDown이 먼저 오면 → MouseDown 시점의 `IsVisible`로 숨김 의도를 결정.
     - Deactivated가 먼저 오면 → 그 순간 **왼쪽 버튼이 눌린 채 + 포그라운드나 커서 아래 창이 작업표시줄 클래스**일 때만 시각을 기록하고, 400ms 안에 온 트레이 MouseDown을 같은 클릭으로 본다.
     - 일반 앱 클릭으로 숨긴 경우에는 시각을 기록하지 않으므로 “다른 앱 클릭 직후 트레이로 다시 열기”는 막히지 않는다. 남은 한계: 작업표시줄 빈 곳 클릭 후 400ms 안의 트레이 클릭은 무시된다.
-  - **미완료:** 일반 트레이 영역과 숨겨진 아이콘 영역(^)에서 실제 순서를 `--trace`로 계측해 아래에 기록하고, 결과에 따라 방식을 확정한다.
-    - 계측 결과: _(아직 없음)_
+  - **미완료:** 일반 트레이 영역과 숨겨진 아이콘 영역(^)에서 실제 순서를 `--trace`로 계측해 아래 표에 기록하고, 결과에 따라 방식을 확정한다. 각 행에 Windows 버전, 아이콘 위치(일반/숨김 ^), 관찰된 `MouseDown`↔`Deactivated` 순서와 간격(ms)을 적는다.
+    | Windows 버전 | 아이콘 위치 | 관찰된 순서 | 간격(ms) | 비고 |
+    |---|---|---|---|---|
+    | _(아직 없음)_ | | | | |
 
 ### 포커스와 입력
 - 표시 후 `Activate()`를 요청하고, **실제로 활성화된 뒤** 입력란에 `Focus()`. 필요하면 `SetForegroundWindow`를 쓰되 Windows가 거부할 수 있음을 전제한다.
@@ -116,7 +118,7 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단
 ### 앱 수명 / 단일 인스턴스
 - `ShutdownMode="OnExplicitShutdown"`. 종료는 트레이 메뉴 → 종료에서만.
 - **트레이 메뉴 → 종료:** 최신 메모가 디스크에 반영된 것을 **확인한 뒤** `Application.Current.Shutdown()`. 저장이 실패하면 종료하지 말고 “다시 시도 / 저장하지 않고 종료” 선택을 보여준다.
-- `Application.SessionEnding`(로그오프/재부팅): 짧은 제한 시간 안에 최종 저장 완료까지 동기적으로 시도한다(취소는 하지 않음).
+- `Application.SessionEnding`(로그오프/재부팅): 짧은 제한 시간 안에 최종 저장을 동기적으로 시도한다(취소는 하지 않음). **주의: `FlushNow(timeout)`의 제한 시간은 `_writeLock` 획득 대기에만 적용된다** — 잠금을 얻은 뒤의 실제 디스크 I/O와 `Dispose()`의 잠금 대기에는 상한이 없다. 전체 종료 시간 상한이 필요해지면 구현을 보완해야 한다.
 - 단일 인스턴스: 이름 있는 `Mutex`(`Local\TrayMemo_SingleInstance`)로 **저장소를 열기 전에** 판정한다.
 - 두 번째 실행은 기존 인스턴스에 “표시” 요청(이름 있는 `EventWaitHandle`)을 보내고 종료한다. 기존 인스턴스가 아직 수신 준비 전일 수 있으므로 짧은 제한 시간 동안 재시도한다. 수신 측은 요청을 UI Dispatcher로 넘긴다.
   - AutoReset 이벤트는 신호 상태를 유지하므로 리스너가 뜨기 전에 온 요청도 처리된다(2026-12-07 동시 실행 경쟁에서 실측 확인).
@@ -125,8 +127,8 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단
 - 같은 사용자가 여러 Windows 세션에서 실행하면 Mutex는 각자 잡힌다 → `MemoStore`가 데이터 폴더의 잠금 파일(`FileShare.None`)을 잡는다. 이미 잠겨 있으면 “다른 세션에서 사용 중”을 알리고 **쓰기 차단 모드**(아래 저장 규칙)로 동작한다.
 
 ### 저장 (사용자 데이터 — 가장 보수적으로)
-- 경로: `%APPDATA%\TrayMemo\` (`Environment.SpecialFolder.ApplicationData`). `memo.json`(내용), `settings.json`(설정). JSON에 `version` 필드.
-- **저장은 한 경로로 직렬화한다.** 디바운스(500ms)·창 숨김·종료·세션 종료 모두 “최신 스냅샷”을 같은 저장 큐에 제출하고, 동시에 두 쓰기가 일어나지 않게 한다. 오래된 스냅샷이 나중에 덮어쓰면 안 된다.
+- 경로: `%APPDATA%\TrayMemo\` (`Environment.SpecialFolder.ApplicationData`). 현재 저장 파일은 `memo.json`(내용, JSON에 `version` 필드)과 잠금 파일 `memo.lock`뿐이다. 시작 시 실행 설정은 HKCU 레지스트리에 둔다. `settings.json`은 `Settings.cs`(2단계 미구현)와 함께 추가될 예정이며 **아직 없다**.
+- **저장은 한 경로로 직렬화한다.** 입력은 `Submit`이 메모리 스냅샷(`_latestText`/`_latestSeq`)만 갱신하고, 디바운스(500ms)·창 숨김·종료·세션 종료 모두 공통 `FlushNow()`를 호출한다. `FlushNow`는 `_writeLock`을 잡은 뒤 그 시점의 최신 스냅샷을 기록하므로 동시에 두 쓰기가 일어나지 않고, 오래된 스냅샷이 나중에 덮어쓰지 않는다(`_savedSeq` 비교).
 - **원자적 쓰기:** 같은 폴더의 `memo.json.tmp`에 쓰고 `Flush(flushToDisk: true)` 후 닫는다 → 기존 파일이 있으면 `File.Replace`, 최초 저장이면 `File.Move`.
 - 저장 실패 시 “미저장” 상태를 유지하고(다음 저장에서 재시도) 사용자에게 알린다. 조용히 삼키지 않는다.
 - **로드 실패는 원인별로 다르게 처리:**
@@ -136,7 +138,7 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단
   | JSON 손상 | 원본을 `memo.corrupt-<timestamp>.json`으로 보관 → **보관 성공 시에만** 빈 메모 + 자동 저장 허용 |
   | 보관 실패 / 읽기 오류(권한·잠금) / 미지원 `version` | 기존 파일 보존, **자동 저장 중지**, 원인 알림 |
 - **쓰기 잠금 → 로드/복구 → 저장** 순서. 잠금은 로드·손상 파일 보관(이동)보다 **먼저** 획득하고 앱의 마지막 쓰기가 끝날 때까지 유지한다.
-- **쓰기 차단 모드:** 잠금 획득 실패, 읽기 오류, 미지원 `version`, 손상 원본 보관 실패 중 하나면 진입한다. 이 모드에서는 디바운스·숨김·종료·세션 종료 저장과 손상 파일 이동까지 **모든 쓰기를 막는다.** 창에 “저장되지 않음” 상태를 표시한다.
+- **쓰기 차단 모드:** 잠금 획득 실패, 읽기 오류, 미지원 `version`, 손상 원본 보관 실패 중 하나면 진입한다. 이 모드에서는 디바운스·숨김·종료·세션 종료 저장과 손상 파일 이동까지 **모든 쓰기를 막는다**(`Submit`·`FlushNow` 모두 `IsWriteBlocked`면 즉시 반환). 더해 **입력란 자체를 읽기 전용(`Editor.IsReadOnly`)으로 열고** 상태줄에 “읽기 전용”과 원인(`BlockReason`)을 표시한다 — 메모를 덮어쓰지 않도록 편집 자체를 차단한다.
 - 원칙: **어떤 경우에도 사용자 메모를 조용히 덮어쓰지 않는다.**
 
 ### 시작 시 실행 (`StartupRegistration`)
@@ -206,6 +208,7 @@ tests/TrayMemo.Tests/      # MemoStore, WindowPlacement, StartupRegistration 단
 ## 작업 완료 기준 (Definition of Done)
 
 1. `dotnet build` 경고 없이 통과, `dotnet test` 통과.
+   - 주의: `StartupRegistrationTests`는 생성자에서 `HKCU\Software\TrayMemoTests\<Guid>`에 **실제 임시 키를 만든다**(테스트 끝에 지움). 따라서 같은 클래스의 순수 함수 테스트(`BuildCommand`·`ParseExePath` 등)까지 HKCU 쓰기 권한이 있어야 돈다. **전체 `dotnet test` 통과는 HKCU 쓰기가 되는 환경(=Claude)이 실행·확인**하고, 그 사실을 보고에 남긴다. HKCU가 막힌 Codex `workspace-write`에서는 이 테스트가 실패하므로 Codex는 작성·리뷰만 한다(위 "Codex 협업 규칙" 참고).
 2. Codex 리뷰를 받고, 지적 사항의 채택/기각을 정리했다.
 3. UI 동작은 자동 테스트가 어려우므로 아래 수동 체크리스트 중 **영향받는 항목을 사용자에게 안내**한다(직접 확인했다고 주장하지 말 것):
 
